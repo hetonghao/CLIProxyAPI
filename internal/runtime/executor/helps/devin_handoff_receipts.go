@@ -2,8 +2,11 @@ package helps
 
 import (
 	"crypto/sha256"
+	"strconv"
 	"strings"
 	"sync"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/cache"
@@ -112,4 +115,72 @@ func hashHandoffPair(a, b [sha256.Size]byte) (sum [sha256.Size]byte) {
 	hash.Write(b[:])
 	hash.Sum(sum[:0])
 	return sum
+}
+
+// UnwrapDevinPlaintextAgentMail rewrites Codex agent_message parts typed as
+// encrypted_content into input_text when the value is readable plaintext
+// (emitted when a non-OpenAI parent omitted encrypted_function_args:[]).
+// Real OpenAI ciphertext and opaque/unreadable blobs remain untouched so
+// DevinHandoffReceipts.Refuse blocks them before calling Devin.
+func UnwrapDevinPlaintextAgentMail(payload []byte) []byte {
+	input := ojson.GetBytesNoCopy(payload, "input")
+	if !input.IsArray() {
+		return payload
+	}
+	var doc *ojson.Doc
+	for itemIdx, item := range input.Array() {
+		if item.Get("type").String() != "agent_message" || item.Get("author").String() == "" || item.Get("recipient").String() == "" {
+			continue
+		}
+		content := item.Get("content")
+		if !content.IsArray() {
+			continue
+		}
+		for partIdx, part := range content.Array() {
+			if part.Get("type").String() != "encrypted_content" {
+				continue
+			}
+			enc := part.Get("encrypted_content")
+			if enc.Type != ojson.String || !looksLikeDevinTaskText(enc.String()) {
+				continue
+			}
+			if doc == nil {
+				doc = ojson.NewDoc(payload)
+			}
+			partPath := "input." + strconv.Itoa(itemIdx) + ".content." + strconv.Itoa(partIdx)
+			if errSet := doc.Set(partPath+".type", "input_text"); errSet != nil {
+				return payload
+			}
+			if errSet := doc.Set(partPath+".text", enc.String()); errSet != nil {
+				return payload
+			}
+			if errDel := doc.Delete(partPath + ".encrypted_content"); errDel != nil {
+				return payload
+			}
+		}
+	}
+	if doc == nil {
+		return payload
+	}
+	return doc.Bytes()
+}
+
+// ponytail: this recognizes prose, not encryption; an explicit plaintext marker
+// from the parent would remove the need to infer the format at the receiver.
+func looksLikeDevinTaskText(raw string) bool {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.HasPrefix(s, "gAAAA") || strings.HasPrefix(s, "sealed.v1.") {
+		return false
+	}
+	var letter, nonASCIILetter bool
+	for _, r := range raw {
+		if r == utf8.RuneError || (unicode.IsControl(r) && r != '\n' && r != '\r' && r != '\t') {
+			return false
+		}
+		if unicode.IsLetter(r) {
+			letter = true
+			nonASCIILetter = nonASCIILetter || r >= utf8.RuneSelf
+		}
+	}
+	return nonASCIILetter || (letter && strings.IndexFunc(s, unicode.IsSpace) >= 0)
 }

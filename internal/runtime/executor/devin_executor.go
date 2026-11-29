@@ -451,9 +451,12 @@ func (e *DevinExecutor) prepareDevinHTTPRequest(ctx context.Context, auth *clipr
 	}
 
 	payload := req.Payload
-	callerScope, _ := opts.Metadata[cliproxyexecutor.CallerScopeMetadataKey].(string)
-	if opts.SourceFormat == sdktranslator.FormatOpenAIResponse && e.handoffReceipts.Refuse(payload, callerScope, util.SessionIDFromContext(ctx)) {
-		return nil, "", nil, statusErr{code: http.StatusBadRequest, msg: "Devin cannot read this encrypted Codex agent task; resend the assignment as a new plaintext handoff (use a fresh thread if recovery is unavailable)"}
+	if opts.SourceFormat == sdktranslator.FormatOpenAIResponse {
+		payload = helps.UnwrapDevinPlaintextAgentMail(payload)
+		callerScope, _ := opts.Metadata[cliproxyexecutor.CallerScopeMetadataKey].(string)
+		if e.handoffReceipts.Refuse(payload, callerScope, util.SessionIDFromContext(ctx)) {
+			return nil, "", nil, statusErr{code: http.StatusBadRequest, msg: "Devin cannot read this encrypted Codex agent task; resend the assignment as a new plaintext handoff (use a fresh thread if recovery is unavailable)"}
+		}
 	}
 	isInteractionsSource := opts.SourceFormat == "" || opts.SourceFormat == sdktranslator.FormatInteractions
 	if !isInteractionsSource {

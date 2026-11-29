@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/MoeForge/moego/base64"
+	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
@@ -235,6 +237,8 @@ func TestDevinRecoversExplicitlyRejectedHandoff(t *testing.T) {
 		{"unrelated sender is not an acknowledgement", sealed + "," + strings.Replace(clear, `"author":"/root"`, `"author":"/root/peer"`, 1), "two", true},
 		{"readable resend after refusal", sealed + metadata + clear, "two", false},
 		{"previous refusal cannot cover fresh ciphertext", sealed + metadata + clear + "," + strings.Replace(sealed, "old-secret", "new-secret", 1), "two", true},
+		{"record refusal before wrapped resend", sealed, "wrapped", true},
+		{"wrapped plaintext resend recovers previously refused mail", sealed + metadata + strings.Replace(sealed, "old-secret", "Fresh assignment: REISSUED", 1), "wrapped", false},
 	} {
 		t.Run(tc.title, func(t *testing.T) {
 			opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse, Headers: http.Header{"Session-Id": {tc.session}}}
@@ -251,5 +255,107 @@ func TestDevinRecoversExplicitlyRejectedHandoff(t *testing.T) {
 				t.Fatalf("fresh plaintext not delivered: %v", err)
 			}
 		})
+	}
+}
+
+func testOpenAIFernetCiphertext(seed byte) string {
+	raw := make([]byte, 1+8+16+16+32)
+	raw[0] = 0x80
+	for i := 9; i < len(raw); i++ {
+		raw[i] = seed + byte(i)
+	}
+	return base64.URLEncoding.EncodeToString(raw)
+}
+
+func TestDevinDeliversPlaintextWrappedAsEncryptedContent(t *testing.T) {
+	const taskText = "Implement the gateway config import UI and run tests."
+	const chineseTask = "请计算十九加二十三，并用中文答复。"
+	for _, tc := range []struct {
+		name, body string
+		stream     bool
+	}{
+		{"english non-stream", taskText, false},
+		{"chinese stream", chineseTask, true},
+		{"single CJK word without spaces", "继续", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			payload := []byte(`{"input":[{"type":"agent_message","author":"/root","recipient":"/root/w","content":[{"type":"input_text","text":"Message Type: NEW_TASK\nTask name: /root/w\nSender: /root\nPayload:\n"},{"type":"encrypted_content","encrypted_content":"` + tc.body + `"}]}]}`)
+			original := bytes.Clone(payload)
+			wire := executeDevinSchemaRequest(t, "gpt-6-luna", payload, &config.Config{}, tc.stream)
+			prompts := ojson.GetBytes(wire, "prompts").Array()
+			if len(prompts) == 0 || !strings.Contains(prompts[len(prompts)-1].Get("content").String(), tc.body) {
+				t.Fatal("plaintext task body not delivered to Devin")
+			}
+			if !bytes.Equal(payload, original) {
+				t.Fatal("caller payload was mutated")
+			}
+		})
+	}
+}
+
+func TestDevinStillRefusesOpaqueEncryptedAgentMail(t *testing.T) {
+	fernet := testOpenAIFernetCiphertext(1)
+	fernetRouted := fernet + ".router42"
+	for _, tc := range []struct {
+		name  string
+		value any
+	}{
+		{"openai fernet ciphertext", fernet},
+		{"router-suffixed fernet ciphertext", fernetRouted},
+		{"opaque ascii token without whitespace", "sealed.v1.opaque_cipher_blob_0123456789"},
+		{"empty encrypted_content", ""},
+		{"whitespace only encrypted_content", "   \n\t "},
+		{"corrupt utf8 replacement rune", "some text with \ufffd corruption"},
+		{"non-string encrypted_content", 123},
+		{"control character", "task\u0000body"},
+		{"line-wrapped ciphertext", fernet[:40] + "\n" + fernet[40:]},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			value, err := json.Marshal(tc.value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			payload := []byte(`{"input":[{"type":"agent_message","author":"/root","recipient":"/root/w","content":[{"type":"input_text","text":"Payload:\n"},{"type":"encrypted_content","encrypted_content":` + string(value) + `}]}]}`)
+			ctx := context.WithValue(t.Context(), "cliproxy.roundtripper", roundTripperFunc(func(*http.Request) (*http.Response, error) {
+				t.Error("opaque ciphertext must never be forwarded to Devin")
+				return nil, errors.New("unexpected upstream call")
+			}))
+			e := NewDevinExecutor(&config.Config{})
+			_, err = e.Execute(ctx, &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "test-key"}}, cliproxyexecutor.Request{Model: "gpt-6.2-sol", Payload: payload}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse})
+			var status interface{ StatusCode() int }
+			if !errors.As(err, &status) || status.StatusCode() != 400 || !strings.Contains(err.Error(), "resend") {
+				t.Fatalf("expected 400 refusal for %s, got %v", tc.name, err)
+			}
+		})
+	}
+}
+
+func TestDevinRefusesMixedBatchWithPlaintextAndRealCiphertext(t *testing.T) {
+	fernet := testOpenAIFernetCiphertext(7)
+	plainMail := `{"type":"agent_message","author":"/root","recipient":"/root/w","content":[{"type":"input_text","text":"Payload:\n"},{"type":"encrypted_content","encrypted_content":"Plaintext task from DeepSeek parent."}]}`
+	cipherMail := `{"type":"agent_message","author":"/root","recipient":"/root/w","content":[{"type":"input_text","text":"Payload:\n"},{"type":"encrypted_content","encrypted_content":"` + fernet + `"}]}`
+	payload := []byte(`{"input":[` + plainMail + `,` + cipherMail + `]}`)
+	ctx := context.WithValue(t.Context(), "cliproxy.roundtripper", roundTripperFunc(func(*http.Request) (*http.Response, error) {
+		t.Error("mixed batch carrying real ciphertext must be refused")
+		return nil, errors.New("unexpected upstream call")
+	}))
+	e := NewDevinExecutor(&config.Config{})
+	_, err := e.Execute(ctx, &cliproxyauth.Auth{Attributes: map[string]string{"api_key": "test-key"}}, cliproxyexecutor.Request{Model: "gpt-6.2-sol", Payload: payload}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAIResponse})
+	var status interface{ StatusCode() int }
+	if !errors.As(err, &status) || status.StatusCode() != 400 {
+		t.Fatalf("expected 400 refusal for mixed batch, got %v", err)
+	}
+}
+
+func TestDevinDoesNotUnwrapNonAgentEncryptedContent(t *testing.T) {
+	const taskText = "Follow up on the gateway import task."
+	// Reasoning item with encrypted_content and a plain message item must not be touched by UnwrapDevinPlaintextAgentMail.
+	payload := []byte(`{"input":[{"type":"reasoning","id":"rs_1","encrypted_content":"plain looking reasoning text"},{"type":"agent_message","author":"/root","recipient":"/root/w","content":[{"type":"input_text","text":"Payload:\n"},{"type":"encrypted_content","encrypted_content":"` + taskText + `"}]}]}`)
+	unwrapped := helps.UnwrapDevinPlaintextAgentMail(payload)
+	if ojson.GetBytes(unwrapped, "input.0.encrypted_content").String() != "plain looking reasoning text" {
+		t.Fatalf("reasoning item encrypted_content was unexpectedly modified: %s", string(unwrapped))
+	}
+	if ojson.GetBytes(unwrapped, "input.1.content.1.type").String() != "input_text" || ojson.GetBytes(unwrapped, "input.1.content.1.text").String() != taskText {
+		t.Fatalf("agent_message plaintext part was not unwrapped: %s", string(unwrapped))
 	}
 }
