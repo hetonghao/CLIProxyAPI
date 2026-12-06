@@ -13,9 +13,57 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/clienterror"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/cpareceipt"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/interfaces"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 )
+
+func TestBillingReceiptStaysOnWireAndOutOfRequestCapture(t *testing.T) {
+	for _, tc := range []struct {
+		name, wire, logged string
+		stream             bool
+	}{
+		{"JSON", "{\"id\":\"answer\",\"" + cpareceipt.Field + "\":\"signed\"}", "{\"id\":\"answer\"}", false},
+		{"SSE", cpareceipt.SSEPrefix + "signed\ndata: [DONE]\n\n", "data: [DONE]\n\n", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+			c.Request.Header.Set(cpareceipt.AuthorizationHeader, "signed challenge")
+			info, err := captureRequestInfo(c, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if http.Header(info.Headers).Get(cpareceipt.AuthorizationHeader) != "" || c.GetHeader(cpareceipt.AuthorizationHeader) == "" {
+				t.Fatal("challenge must be available to the handler and absent from request capture")
+			}
+			w := NewResponseWriterWrapper(c.Writer, &testRequestLogger{enabled: true}, info)
+			w.isStreaming = tc.stream
+			if tc.stream {
+				w.chunkChannel = make(chan []byte, 1)
+			}
+			if _, err := w.Write([]byte(tc.wire)); err != nil {
+				t.Fatal(err)
+			}
+			if recorder.Body.String() != tc.wire {
+				t.Fatal("response write lost the terminal receipt")
+			}
+			got := w.body.String()
+			if tc.stream {
+				select {
+				case chunk := <-w.chunkChannel:
+					got = string(chunk)
+				default:
+					t.Fatal("terminal event was not captured")
+				}
+			}
+			if got != tc.logged {
+				t.Fatalf("captured response = %q, want %q", got, tc.logged)
+			}
+		})
+	}
+}
 
 func TestExtractRequestBodyPrefersOverride(t *testing.T) {
 	gin.SetMode(gin.TestMode)

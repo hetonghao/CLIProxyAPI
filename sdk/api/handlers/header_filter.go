@@ -61,6 +61,9 @@ func FilterUpstreamHeaders(src http.Header) http.Header {
 	connectionScoped := connectionScopedHeaders(src)
 	dst := make(http.Header)
 	for key, values := range src {
+		if strings.EqualFold(key, "X-AI-Cove-Billing-Authorization") || strings.EqualFold(key, "X-AI-Cove-Billing-Receipt") {
+			continue
+		}
 		canonicalKey := http.CanonicalHeaderKey(key)
 		if _, blocked := hopByHopHeaders[canonicalKey]; blocked {
 			continue

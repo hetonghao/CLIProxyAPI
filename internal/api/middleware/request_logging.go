@@ -17,6 +17,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/klauspost/compress/zstd"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/cpareceipt"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	log "github.com/sirupsen/logrus"
@@ -424,11 +425,12 @@ func captureRequestInfo(c *gin.Context, captureBody bool) (*RequestInfo, error) 
 	method := c.Request.Method
 
 	// Capture headers
-	var headers map[string][]string
+	var headers http.Header
 	if c.Request.Header != nil {
 		headers = c.Request.Header.Clone()
+		headers.Del(cpareceipt.AuthorizationHeader)
 	} else {
-		headers = make(map[string][]string)
+		headers = make(http.Header)
 	}
 
 	info := &RequestInfo{

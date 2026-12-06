@@ -22,6 +22,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/client/codex/optimize-multi-agent-v2"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/clienterror"
 	. "github.com/router-for-me/CLIProxyAPI/v8/internal/constant"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/cpareceipt"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/httpwire"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/interfaces"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
@@ -63,6 +64,7 @@ func flushResponsesSSE(w http.ResponseWriter) error {
 }
 
 type responsesSSEFramer struct {
+	receipt              *cpareceipt.Session
 	pending              []byte
 	nextFramePrefix      []byte
 	nextFieldSuffix      []byte
@@ -245,7 +247,20 @@ func (f *responsesSSEFramer) Flush(w io.Writer) {
 
 func (f *responsesSSEFramer) writeFrame(w io.Writer, frame []byte) {
 	if f.writeErr == nil {
-		f.writeErr = writeResponsesSSEChunk(w, f.repairFrame(responsesSSERecoverJSONFrame(frame, f.syntheticBreaks)))
+		previousTerminal := f.terminalEvent
+		frame = cpareceipt.FilterComments(f.repairFrame(responsesSSERecoverJSONFrame(frame, f.syntheticBreaks)))
+		if previousTerminal == "" && f.terminalEvent == "response.completed" && f.terminalError == nil {
+			payload, _ := responsesSSEDataPayload(frame)
+			if ojson.GetBytesNoCopy(payload, "type").String() == "response.completed" && ojson.GetBytesNoCopy(payload, "response.status").String() == "completed" {
+				if receipt := f.receipt.Take(); receipt != "" {
+					prefix := len(frame) - len(bytes.TrimLeft(frame, "\r\n"))
+					wire := append([]byte(nil), frame[:prefix]...)
+					wire = append(wire, cpareceipt.SSEPrefix+receipt+"\n"...)
+					frame = append(wire, frame[prefix:]...)
+				}
+			}
+		}
+		f.writeErr = writeResponsesSSEChunk(w, frame)
 	}
 }
 
@@ -293,6 +308,10 @@ func (f *responsesSSEFramer) repairFrame(frame []byte) []byte {
 	}
 	if !ok || len(payload) == 0 {
 		return frame
+	}
+	if clean := cpareceipt.StripJSON(payload); !bytes.Equal(clean, payload) {
+		frame = responsesSSEFrameWithData(frame, clean)
+		payload = clean
 	}
 	if bytes.Equal(payload, []byte("[DONE]")) {
 		f.dataFrames++
@@ -995,6 +1014,7 @@ func (h *OpenAIResponsesAPIHandler) prepareCodexRequestPayload(c *gin.Context, p
 // Parameters:
 //   - c: The Gin context containing the HTTP request and response
 func (h *OpenAIResponsesAPIHandler) Responses(c *gin.Context) {
+	c.Request = cpareceipt.Begin(c.Request)
 	rawJSON, err := handlers.ReadRequestBody(c)
 	// If data retrieval fails, return a 400 Bad Request error.
 	if err != nil {
@@ -1082,6 +1102,8 @@ func (h *OpenAIResponsesAPIHandler) handleNonStreamingResponse(c *gin.Context, r
 
 	modelName := strings.Clone(ojson.GetBytesNoCopy(rawJSON, "model").String())
 	cliCtx, cliCancel := h.GetContextWithCancel(h, c, context.Background())
+	session := cpareceipt.FromContext(c.Request.Context())
+	cliCtx = cpareceipt.WithSession(cliCtx, session)
 	stopKeepAlive := h.StartNonStreamingKeepAlive(c, cliCtx)
 
 	resp, upstreamHeaders, errMsg := h.ExecuteWithAuthManager(cliCtx, h.HandlerType(), modelName, rawJSON, "")
@@ -1092,7 +1114,7 @@ func (h *OpenAIResponsesAPIHandler) handleNonStreamingResponse(c *gin.Context, r
 		return
 	}
 	handlers.WriteUpstreamHeaders(c.Writer.Header(), upstreamHeaders)
-	_, _ = c.Writer.Write(resp)
+	_, _ = c.Writer.Write(session.JSON(resp))
 	cliCancel()
 }
 
@@ -1121,6 +1143,8 @@ func (h *OpenAIResponsesAPIHandler) handleStreamingResponse(c *gin.Context, rawJ
 	deliveryCtx, finishDelivery := usage.WithStreamDelivery(context.Background())
 	defer finishDelivery(context.Canceled)
 	cliCtx, cancelExecution := h.GetContextWithCancel(h, c, deliveryCtx)
+	session := cpareceipt.FromContext(c.Request.Context())
+	cliCtx = cpareceipt.WithSession(cliCtx, session)
 	cliCancel := func(err error) {
 		finishDelivery(err)
 		cancelExecution(err)
@@ -1171,7 +1195,7 @@ func (h *OpenAIResponsesAPIHandler) handleStreamingResponse(c *gin.Context, rawJ
 	if isCodexClient {
 		failureEvent = "response.failed"
 	}
-	framer := &responsesSSEFramer{failureEvent: failureEvent, isCodexClient: isCodexClient, canComplete: func() bool { return usage.StreamDeliverySupported(cliCtx) }}
+	framer := &responsesSSEFramer{receipt: session, failureEvent: failureEvent, isCodexClient: isCodexClient, canComplete: func() bool { return usage.StreamDeliverySupported(cliCtx) }}
 	var initialOutput bytes.Buffer
 
 	// Peek at the first complete SSE data frame.

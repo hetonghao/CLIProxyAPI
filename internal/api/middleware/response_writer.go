@@ -15,6 +15,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/clienterror"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/cpareceipt"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/httpwire"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/interfaces"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
@@ -106,26 +107,31 @@ func (w *ResponseWriterWrapper) Write(data []byte) (int, error) {
 
 	// CRITICAL: Write to client first (zero latency)
 	n, err := w.ResponseWriter.Write(data)
+	w.captureResponseWrite(data)
+	return n, err
+}
 
-	// THEN: Handle logging based on response type
+func (w *ResponseWriterWrapper) captureResponseWrite(data []byte) {
 	if w.isStreaming && w.chunkChannel != nil {
 		// Capture TTFB on first chunk (synchronous, before async channel send)
 		if w.firstChunkTimestamp.IsZero() {
 			w.firstChunkTimestamp = time.Now()
+		}
+		data = cpareceipt.FilterComments(data)
+		if len(data) == 0 {
+			return
 		}
 		// For streaming responses: Send to async logging channel (non-blocking)
 		select {
 		case w.chunkChannel <- append([]byte(nil), data...): // Non-blocking send with copy
 		default: // Channel full, skip logging to avoid blocking
 		}
-		return n, err
+		return
 	}
 
 	if w.shouldBufferResponseBody() {
-		w.body.Write(data)
+		w.body.Write(cpareceipt.StripJSON(cpareceipt.FilterComments(data)))
 	}
-
-	return n, err
 }
 
 // FlushError forwards transport errors without bypassing inner middleware.
@@ -194,23 +200,7 @@ func (w *ResponseWriterWrapper) WriteString(data string) (int, error) {
 
 	// CRITICAL: Write to client first (zero latency)
 	n, err := w.ResponseWriter.WriteString(data)
-
-	// THEN: Capture for logging
-	if w.isStreaming && w.chunkChannel != nil {
-		// Capture TTFB on first chunk (synchronous, before async channel send)
-		if w.firstChunkTimestamp.IsZero() {
-			w.firstChunkTimestamp = time.Now()
-		}
-		select {
-		case w.chunkChannel <- []byte(data):
-		default:
-		}
-		return n, err
-	}
-
-	if w.shouldBufferResponseBody() {
-		w.body.WriteString(data)
-	}
+	w.captureResponseWrite([]byte(data))
 	return n, err
 }
 

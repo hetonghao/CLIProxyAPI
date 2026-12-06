@@ -200,7 +200,9 @@ func wrapInFlightStreamResult(result *cliproxyexecutor.StreamResult, scope *inFl
 		}
 		close(out)
 	}()
-	return &cliproxyexecutor.StreamResult{Headers: result.Headers, Chunks: out}
+	wrapper := *result
+	wrapper.Chunks = out
+	return &wrapper
 }
 
 // inFlightScopeContextKey carries the request in-flight scope to inner
