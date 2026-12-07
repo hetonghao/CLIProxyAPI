@@ -22,7 +22,6 @@ import (
 
 	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/cpareceipt"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/turnstate"
@@ -1514,10 +1513,6 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 			m.MarkResult(execCtx, result)
 			attemptAliasResult := resolveAttemptAliasResult(routing, auth, routeModel, upstreamModel, aliasResult)
 			rewriteForceMappedResponse(&resp, attemptAliasResult)
-			resp.BillingReceipt = ""
-			if provider == "devin" && auth.Provider == "devin" && !resp.Incomplete {
-				resp.BillingReceipt = cpareceipt.SignCredential(execCtx, auth.Index)
-			}
 			return resp, nil
 		}
 		if authErr != nil {
@@ -2284,10 +2279,6 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 				return wrapHomeStream(ctx, streamResult, nil, releaseAttempt), nil
 			}
 			return wrapHomeStream(ctx, streamResult, selection, releaseAttempt), nil
-		}
-		streamResult.BillingReceipt = ""
-		if provider == "devin" && auth.Provider == "devin" {
-			streamResult.BillingReceipt = cpareceipt.SignCredential(execCtx, auth.Index)
 		}
 		return streamResult, nil
 	}

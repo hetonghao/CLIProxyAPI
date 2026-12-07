@@ -117,7 +117,7 @@ func (h *OpenAIAPIHandler) OpenAIModels(c *gin.Context) {
 // Parameters:
 //   - c: The Gin context containing the HTTP request and response
 func (h *OpenAIAPIHandler) ChatCompletions(c *gin.Context) {
-	c.Request = cpareceipt.Begin(c.Request)
+	c.Request.Header.Del(cpareceipt.AuthorizationHeader)
 	rawJSON, err := handlers.ReadRequestBody(c)
 	// If data retrieval fails, return a 400 Bad Request error.
 	if err != nil {
@@ -473,8 +473,6 @@ func (h *OpenAIAPIHandler) handleNonStreamingResponse(c *gin.Context, rawJSON []
 
 	modelName := strings.Clone(ojson.GetBytesNoCopy(rawJSON, "model").String())
 	cliCtx, cliCancel := h.GetContextWithCancel(h, c, context.Background())
-	session := cpareceipt.FromContext(c.Request.Context())
-	cliCtx = cpareceipt.WithSession(cliCtx, session)
 	stopKeepAlive := h.StartNonStreamingKeepAlive(c, cliCtx)
 	resp, upstreamHeaders, errMsg := h.ExecuteWithAuthManager(cliCtx, h.HandlerType(), modelName, rawJSON, h.GetAlt(c))
 	stopKeepAlive()
@@ -484,7 +482,7 @@ func (h *OpenAIAPIHandler) handleNonStreamingResponse(c *gin.Context, rawJSON []
 		return
 	}
 	handlers.WriteUpstreamHeaders(c.Writer.Header(), upstreamHeaders)
-	_, _ = c.Writer.Write(session.JSON(resp))
+	_, _ = c.Writer.Write(cpareceipt.StripJSON(resp))
 	cliCancel()
 }
 
@@ -510,7 +508,6 @@ func (h *OpenAIAPIHandler) handleStreamingResponse(c *gin.Context, rawJSON []byt
 
 	modelName := strings.Clone(ojson.GetBytesNoCopy(rawJSON, "model").String())
 	cliCtx, cliCancel := h.GetContextWithCancel(h, c, context.Background())
-	cliCtx = cpareceipt.WithSession(cliCtx, cpareceipt.FromContext(c.Request.Context()))
 	setSSEHeaders := func() {
 		c.Header("Content-Type", "text/event-stream")
 		c.Header("Cache-Control", "no-cache")
@@ -938,11 +935,6 @@ func (h *OpenAIAPIHandler) handleStreamResult(c *gin.Context, flusher http.Flush
 			}
 		},
 		WriteDone: func() {
-			if sawFinishReason && terminalChunkErr == nil {
-				if receipt := cpareceipt.FromContext(c.Request.Context()).Take(); receipt != "" {
-					_, _ = fmt.Fprintln(c.Writer, cpareceipt.SSEPrefix+receipt)
-				}
-			}
 			_, _ = fmt.Fprint(c.Writer, "data: [DONE]\n\n")
 		},
 	})
