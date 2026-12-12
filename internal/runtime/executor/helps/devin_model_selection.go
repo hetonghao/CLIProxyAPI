@@ -69,7 +69,7 @@ func ResolveDevinRequestModelUID(model string, opts DevinModelOptions) (string, 
 		}
 	}
 	switch family {
-	case "gpt-6-2-astra", "gpt-6-2-sol":
+	case "gpt-6-2-astra", "gpt-6-2-sol", "gpt-6-3-astra":
 		return ResolveDevinChatModelUID(family, level, opts.BudgetTokens) + "-priority", nil
 	default:
 		return "", devinModelError{message: fmt.Sprintf("Devin Fast mode is not supported for model %q", model)}

@@ -18,7 +18,11 @@ import (
 )
 
 func TestDevinGPTFastModes(t *testing.T) {
-	for _, family := range []string{"astra", "sol"} {
+	for _, spec := range []struct{ version, family string }{
+		{"6-2", "astra"},
+		{"6-2", "sol"},
+		{"6-3", "astra"},
+	} {
 		for _, source := range []sdktranslator.Format{sdktranslator.FormatOpenAI, sdktranslator.FormatOpenAIResponse} {
 			for _, stream := range []bool{false, true} {
 				for _, tt := range []struct{ name, suffix, effort, tier, want string }{
@@ -46,14 +50,14 @@ func TestDevinGPTFastModes(t *testing.T) {
 					{"native none uses supported default", "-none-fast", "high", "", "medium-priority"},
 					{"native minimal clamps to low", "-minimal-priority", "high", "", "low-priority"},
 				} {
-					t.Run(fmt.Sprintf("%s/%s/stream=%t/%s", family, source, stream, tt.name), func(t *testing.T) {
-						model := "devin/gpt-6-2-" + family + tt.suffix
+					t.Run(fmt.Sprintf("gpt-%s-%s/%s/stream=%t/%s", spec.version, spec.family, source, stream, tt.name), func(t *testing.T) {
+						model := "devin/gpt-" + spec.version + "-" + spec.family + tt.suffix
 						payload := devinFastRequest(t, source, model, tt.effort, tt.tier)
 						wire, errExecute := executeDevinFastRequest(t, source, stream, &config.Config{}, model, payload)
 						if errExecute != nil {
 							t.Fatal(errExecute)
 						}
-						want := "gpt-6-2-" + family + "-" + tt.want
+						want := "gpt-" + spec.version + "-" + spec.family + "-" + tt.want
 						if got := ojson.GetBytes(wire, "model").String(); got != want {
 							t.Fatalf("upstream model = %q, want %q", got, want)
 						}

@@ -138,26 +138,28 @@ func TestLookupStaticModelInfoDevinRefreshAndFallback(t *testing.T) {
 		t.Fatalf("bare legacy fallback = %+v, want %+v", got, &bareLegacy)
 	}
 
-	// Keep the independent built-in available when both catalog sources are unavailable.
+	// Keep the independent built-ins available when both catalog sources are unavailable.
 	generalWithoutDevin := general
 	generalWithoutDevin.Devin = nil
 	modelsCatalogStore.mu.Lock()
 	modelsCatalogStore.data = &generalWithoutDevin
 	modelsCatalogStore.mu.Unlock()
 	models := GetDevinModels()
-	if len(models) != 1 || models[0].ID != devinBuiltinSWE16SlowID {
-		t.Fatalf("fallback models = %+v, want only %s", models, devinBuiltinSWE16SlowID)
+	if len(models) != 2 || models[0].ID != devinBuiltinSWE16SlowID || models[1].ID != devinBuiltinGPT63AstraID {
+		t.Fatalf("fallback models = %+v, want %s and %s", models, devinBuiltinSWE16SlowID, devinBuiltinGPT63AstraID)
 	}
 	if got := LookupStaticModelInfo(legacy.ID); got != nil {
 		t.Fatalf("lookup restored absent catalog entry %q: %+v", legacy.ID, got)
 	}
-	want := *models[0]
-	want.ID = "devin/" + want.ID
-	if got := LookupStaticModelInfo(want.ID); !reflect.DeepEqual(got, &want) {
-		t.Errorf("built-in fallback for %q = %+v, want %+v", want.ID, got, &want)
-	}
-	if got := LookupStaticModelInfo(models[0].ID); !reflect.DeepEqual(got, models[0]) {
-		t.Errorf("bare built-in fallback for %q = %+v, want %+v", models[0].ID, got, models[0])
+	for _, model := range models {
+		want := *model
+		want.ID = "devin/" + want.ID
+		if got := LookupStaticModelInfo(want.ID); !reflect.DeepEqual(got, &want) {
+			t.Errorf("built-in fallback for %q = %+v, want %+v", want.ID, got, &want)
+		}
+		if got := LookupStaticModelInfo(model.ID); !reflect.DeepEqual(got, model) {
+			t.Errorf("bare built-in fallback for %q = %+v, want %+v", model.ID, got, model)
+		}
 	}
 }
 

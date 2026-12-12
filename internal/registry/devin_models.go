@@ -36,7 +36,10 @@ func init() {
 	}
 }
 
-const devinBuiltinSWE16SlowID = "swe-1-6-slow"
+const (
+	devinBuiltinSWE16SlowID  = "swe-1-6-slow"
+	devinBuiltinGPT63AstraID = "gpt-6-3-astra"
+)
 
 func devinBuiltinSWE16SlowModelInfo() *ModelInfo {
 	return &ModelInfo{
@@ -52,6 +55,26 @@ func devinBuiltinSWE16SlowModelInfo() *ModelInfo {
 		SupportedInputModalities:   []string{"text", "image"},
 		SupportedOutputModalities:  []string{"text"},
 		SupportedGenerationMethods: []string{"generateContent", "countTokens"},
+	}
+}
+
+// devinBuiltinGPT63AstraModelInfo keeps GPT-6.3 Astra routable until the remote
+// catalog lists it. Metadata comes from Devin's live GetCliModelConfigs catalog.
+func devinBuiltinGPT63AstraModelInfo() *ModelInfo {
+	return &ModelInfo{
+		ID:                         devinBuiltinGPT63AstraID,
+		Object:                     "model",
+		Type:                       "devin",
+		OwnedBy:                    "openai",
+		DisplayName:                "GPT-6.3 Astra",
+		ContextLength:              1050000,
+		MaxCompletionTokens:        64000,
+		InputTokenLimit:            1050000,
+		OutputTokenLimit:           64000,
+		SupportedInputModalities:   []string{"text", "image"},
+		SupportedOutputModalities:  []string{"text"},
+		SupportedGenerationMethods: []string{"generateContent", "countTokens"},
+		Thinking:                   &ThinkingSupport{Levels: []string{"low", "medium", "high", "xhigh", "max"}},
 	}
 }
 
@@ -76,13 +99,26 @@ func cloneDevinModelWithOverrides(model *ModelInfo) *ModelInfo {
 	return clone
 }
 
-// WithDevinBuiltins preserves the SWE-1.6 Slow override and pins capability
-// facts the upstream catalog cannot express.
-// WithDevinBuiltins adds the one routable model the remote catalog never lists
-// and pins capability facts the catalog cannot express. A catalog refresh is
-// authoritative for everything else, so a model upstream drops disappears here.
+// WithDevinBuiltins preserves the SWE-1.6 Slow override, keeps GPT-6.3 Astra
+// routable while the remote catalog does not list it, and pins capability
+// facts the catalog cannot express. Once a catalog refresh includes a model,
+// that entry is authoritative and the built-in is skipped.
 func WithDevinBuiltins(models []*ModelInfo) []*ModelInfo {
 	models = upsertModelInfos(models, devinBuiltinSWE16SlowModelInfo())
+	builtin := devinBuiltinGPT63AstraModelInfo()
+	found := false
+	for _, model := range models {
+		if model == nil {
+			continue
+		}
+		if strings.EqualFold(strings.TrimPrefix(strings.TrimSpace(model.ID), "devin/"), builtin.ID) {
+			found = true
+			break
+		}
+	}
+	if !found {
+		models = append(models, builtin)
+	}
 	for _, model := range models {
 		applyDevinModelOverrides(model)
 	}
