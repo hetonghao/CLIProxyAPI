@@ -354,3 +354,11 @@ func TestLogFormatterFormatsShortRequestID(t *testing.T) {
 		t.Fatalf("formatted line %q does not contain expected placeholder [--------]", lineEmpty)
 	}
 }
+
+func TestLogFormatterPrintsDevinWireSizeAndStatus(t *testing.T) {
+	entry := log.NewEntry(log.New()).WithFields(log.Fields{"devin_gzip_bytes": int64(12085683), "devin_http_status": 413})
+	line, err := new(LogFormatter).Format(entry)
+	if err != nil || !strings.Contains(string(line), "devin_gzip_bytes=12085683 devin_http_status=413") {
+		t.Fatalf("missing Devin request size or response status: %s, %v", line, err)
+	}
+}

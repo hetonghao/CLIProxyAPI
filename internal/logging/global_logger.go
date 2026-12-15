@@ -60,6 +60,7 @@ var logFieldOrder = []string{
 	"operation", "upstream_host", "reused", "was_idle", "idle_time",
 	"media_session_id", "call_id", "peer", "state", "reason",
 	"event", "session_digest", "auth_digest",
+	"devin_gzip_bytes", "devin_http_status",
 	"downstream_trace", "downstream_ordinal", "upstream_trace", "upstream_generation", "upstream_ordinal",
 	"request_state", "terminal_seen", "cleanup_or_failure_accounted", "failure_accounted",
 	"last_application_rx_age_ms", "last_ping_rx_age_ms", "last_ping_tx_age_ms", "last_pong_rx_age_ms", "read_deadline_remaining_ms",

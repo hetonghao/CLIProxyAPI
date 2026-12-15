@@ -5296,3 +5296,57 @@ func TestRegressionIssue6505_DevinClaudeStreamingNoFullInputEstimate(t *testing.
 		runTest(t, 10, 0)
 	})
 }
+
+func TestDevinGzipRequestLogsOnlyFramedBytesAndHTTPStatus(t *testing.T) {
+	hook := new(logtest.Hook)
+	logger := log.StandardLogger()
+	old := logger.ReplaceHooks(make(log.LevelHooks))
+	t.Cleanup(func() { logger.ReplaceHooks(old) })
+	logger.AddHook(hook)
+	exec := NewDevinExecutor(&config.Config{})
+	auth := &cliproxyauth.Auth{Provider: "devin", Attributes: map[string]string{"api_key": "test-key"}}
+	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatOpenAI}
+	var size int64
+	rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		n, err := io.Copy(io.Discard, req.Body)
+		if err != nil {
+			return nil, err
+		}
+		size = n
+		return &http.Response{StatusCode: http.StatusRequestEntityTooLarge, Header: make(http.Header), Body: http.NoBody}, nil
+	})
+	ctx := context.WithValue(t.Context(), "cliproxy.roundtripper", rt)
+	for _, stream := range []bool{false, true} {
+		for _, large := range []bool{false, true} {
+			hook.Reset()
+			size = 0
+			content := "private payload"
+			if large {
+				content = strings.Repeat(content, 80000)
+			}
+			req := cliproxyexecutor.Request{Model: "devin/swe-2", Payload: []byte(fmt.Sprintf(`{"messages":[{"role":"user","content":%q}]}`, content))}
+			var err error
+			if stream {
+				_, err = exec.ExecuteStream(ctx, auth, req, opts)
+			} else {
+				_, err = exec.Execute(ctx, auth, req, opts)
+			}
+			if err == nil || size <= 0 {
+				t.Fatalf("stream=%t: missing upstream failure or body", stream)
+			}
+			count := 0
+			for _, entry := range hook.AllEntries() {
+				if entry.Message != "devin gzip request" {
+					continue
+				}
+				count++
+				if len(entry.Data) != 2 || entry.Data["devin_gzip_bytes"] != size || entry.Data["devin_http_status"] != 413 {
+					t.Fatalf("wrong byte count, status or extra fields")
+				}
+			}
+			if (large && count != 1) || (!large && count != 0) {
+				t.Fatalf("stream=%t large=%t: %d size events", stream, large, count)
+			}
+		}
+	}
+}
