@@ -40,9 +40,11 @@ func TestWrapDevinRequestBody_CompressesOnlyLargePayloads(t *testing.T) {
 
 func TestFitDevinImagesToRequestLimit_OmitsOldestImagesOnly(t *testing.T) {
 	prompts := []DevinPrompt{
-		{Source: 1, Content: "first screenshot", Images: []DevinImage{{Base64Data: randomBase64(t, 4<<20), MimeType: "image/png"}}},
-		{Source: 4, ToolCallID: "call-1", Images: []DevinImage{{Base64Data: randomBase64(t, 4<<20), MimeType: "image/png"}}},
-		{Source: 1, Content: "latest screenshot", Images: []DevinImage{{Base64Data: randomBase64(t, 4<<20), MimeType: "image/png"}}},
+		// 3 MiB decoded images keep the gzip-framed request above budget with
+		// three images and below budget once the oldest one is replaced.
+		{Source: 1, Content: "first screenshot", Images: []DevinImage{{Base64Data: randomBase64(t, 3<<20), MimeType: "image/png"}}},
+		{Source: 4, ToolCallID: "call-1", Images: []DevinImage{{Base64Data: randomBase64(t, 3<<20), MimeType: "image/png"}}},
+		{Source: 1, Content: "latest screenshot", Images: []DevinImage{{Base64Data: randomBase64(t, 3<<20), MimeType: "image/png"}}},
 	}
 	build := func(p []DevinPrompt) []byte {
 		return BuildDevinGetChatMessageRequest("token", "seed", "gpt-6-astra-low", "system", p, nil, nil, 1000, "session", "cascade", nil)

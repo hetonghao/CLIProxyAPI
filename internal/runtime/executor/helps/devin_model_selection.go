@@ -1,6 +1,7 @@
 package helps
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strings"
@@ -23,6 +24,13 @@ func (devinModelError) IsRequestScoped() bool { return true }
 
 // ResolveDevinRequestModelUID selects GPT priority variants without changing other providers' UIDs.
 func ResolveDevinRequestModelUID(model string, opts DevinModelOptions) (string, error) {
+	return ResolveDevinRequestModelUIDContext(context.Background(), model, opts)
+}
+
+// ResolveDevinRequestModelUIDContext is the request-context-aware form of
+// ResolveDevinRequestModelUID. It forwards ctx to the upstream resolver so
+// thinking clamp logs keep the request ID.
+func ResolveDevinRequestModelUIDContext(ctx context.Context, model string, opts DevinModelOptions) (string, error) {
 	clean := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(model)), "devin/")
 	parsed := thinking.ParseSuffix(clean)
 	base := parsed.ModelName
@@ -33,7 +41,7 @@ func ResolveDevinRequestModelUID(model string, opts DevinModelOptions) (string, 
 	}
 	base = strings.ReplaceAll(strings.TrimSpace(base), ".", "-")
 	if !strings.HasPrefix(base, "gpt-") {
-		return ResolveDevinChatModelUID(model, opts.ThinkingLevel, opts.BudgetTokens), nil
+		return ResolveDevinChatModelUIDContext(ctx, model, opts.ThinkingLevel, opts.BudgetTokens), nil
 	}
 
 	tier := strings.ToLower(strings.TrimSpace(opts.ServiceTier))
@@ -58,7 +66,7 @@ func ResolveDevinRequestModelUID(model string, opts DevinModelOptions) (string, 
 		}
 	}
 	if !fast {
-		return ResolveDevinChatModelUID(model, opts.ThinkingLevel, opts.BudgetTokens), nil
+		return ResolveDevinChatModelUIDContext(ctx, model, opts.ThinkingLevel, opts.BudgetTokens), nil
 	}
 
 	family := base
@@ -70,7 +78,7 @@ func ResolveDevinRequestModelUID(model string, opts DevinModelOptions) (string, 
 	}
 	switch family {
 	case "gpt-6-2-astra", "gpt-6-2-sol", "gpt-6-3-astra":
-		return ResolveDevinChatModelUID(family, level, opts.BudgetTokens) + "-priority", nil
+		return ResolveDevinChatModelUIDContext(ctx, family, level, opts.BudgetTokens) + "-priority", nil
 	default:
 		return "", devinModelError{message: fmt.Sprintf("Devin Fast mode is not supported for model %q", model)}
 	}

@@ -358,20 +358,20 @@ func TestDevinSWE16Slow_Issue6111(t *testing.T) {
 func TestWithDevinBuiltins(t *testing.T) {
 	// Test WithDevinBuiltins with nil slice
 	builtins := WithDevinBuiltins(nil)
-	if len(builtins) != 2 {
-		t.Fatalf("expected 2 builtin models, got %d", len(builtins))
+	if len(builtins) != 1 {
+		t.Fatalf("expected 1 builtin model, got %d", len(builtins))
 	}
-	if builtins[0].ID != devinBuiltinSWE16SlowID || builtins[1].ID != devinBuiltinGPT63AstraID {
-		t.Errorf("unexpected builtin IDs: %q, %q", builtins[0].ID, builtins[1].ID)
+	if builtins[0].ID != "swe-1-6-slow" {
+		t.Errorf("expected ID 'swe-1-6-slow', got %q", builtins[0].ID)
 	}
 
-	// Test WithDevinBuiltins preserves existing models and injects both builtins
+	// Test WithDevinBuiltins preserves existing models and injects swe-1-6-slow
 	existing := []*ModelInfo{
 		{ID: "swe-2", DisplayName: "SWE-2"},
 	}
 	merged := WithDevinBuiltins(existing)
-	if len(merged) != 3 {
-		t.Fatalf("expected 3 models, got %d", len(merged))
+	if len(merged) != 2 {
+		t.Fatalf("expected 2 models, got %d", len(merged))
 	}
 
 	// Test WithDevinBuiltins replaces duplicate
@@ -379,16 +379,13 @@ func TestWithDevinBuiltins(t *testing.T) {
 		{ID: "swe-1-6-slow", DisplayName: "Old Display Name"},
 	}
 	replaced := WithDevinBuiltins(duplicate)
-	if len(replaced) != 2 {
-		t.Fatalf("expected 2 models after deduplication, got %d", len(replaced))
+	if len(replaced) != 1 {
+		t.Fatalf("expected 1 model after deduplication, got %d", len(replaced))
 	}
 	if replaced[0].DisplayName != "SWE-1.6 Slow" {
 		t.Errorf("expected DisplayName 'SWE-1.6 Slow', got %q", replaced[0].DisplayName)
 	}
 }
-
-
-
 
 func TestWithDevinBuiltinsPrefersUpstreamGPT61Terra(t *testing.T) {
 	upstream := &ModelInfo{ID: "devin/gpt-6-1-terra", ContextLength: 2000000, Thinking: &ThinkingSupport{Levels: []string{"high"}}}
@@ -405,7 +402,6 @@ func TestWithDevinBuiltinsPrefersUpstreamGPT61Terra(t *testing.T) {
 		t.Fatalf("Terra count = %d, want 1", count)
 	}
 }
-
 
 func TestWithDevinBuiltinsPrefersUpstreamSonnet55(t *testing.T) {
 	upstream := &ModelInfo{ID: "devin/claude-sonnet-5-5", DisplayName: "Upstream Sonnet", ContextLength: 2000000}
